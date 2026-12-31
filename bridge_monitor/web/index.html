@@ -1,0 +1,113 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Cross-Chain Bridge Monitor</title>
+<style>
+body{font-family:system-ui,sans-serif;margin:2rem auto;max-width:1100px;padding:0 1rem;background:#0f172a;color:#e2e8f0}
+h1{margin-bottom:.2rem}.sub{color:#94a3b8}.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:1rem;margin:1rem 0}
+.card{background:#1e293b;border-radius:12px;padding:1rem}.big{font-size:1.8rem;font-weight:700}
+table{width:100%;border-collapse:collapse;background:#1e293b;border-radius:12px;overflow:hidden;margin-bottom:1.5rem}
+th,td{padding:.5rem .7rem;text-align:left;border-bottom:1px solid #334155;font-size:.9rem}
+.critical{color:#f87171}.warning{color:#fbbf24}.healthy,.active,.completed{color:#4ade80}
+input,select,button{padding:.5rem;border-radius:8px;border:1px solid #475569;background:#1e293b;color:#e2e8f0}
+button{background:#2563eb;border:0;cursor:pointer}form{display:flex;gap:.5rem;flex-wrap:wrap;margin-bottom:1.5rem}
+#msg{color:#fbbf24;min-height:1.2em}
+</style></head><body>
+<h1>Cross-Chain Bridge Monitor</h1>
+<p class="sub">Simulated demo data — no live chain connection. Routes, transfer
+lifecycle, validator health, reserves, anomalies and alert incidents.</p>
+<div class="grid" id="stats"></div>
+<p id="msg" role="status"></p>
+<h2>Create transfer</h2>
+<form id="create">
+<select id="route" aria-label="Route"></select>
+<input id="amount" type="number" step="any" min="0" placeholder="Amount" required>
+<input id="sender" placeholder="Sender" required>
+<input id="recipient" placeholder="Recipient" required>
+<button type="submit">Create</button>
+<button type="button" id="evaluate">Evaluate alerts</button>
+</form>
+<h2>Anomalies</h2><div id="anomalies"></div>
+<h2>Transfers</h2><div id="transfers"></div>
+<h2>Reserves</h2><div id="reserves"></div>
+<h2>Validators / relayers</h2><div id="validators"></div>
+<h2>Incidents</h2><div id="incidents"></div>
+<script>
+const esc = v => String(v ?? "").replace(/[&<>"']/g,
+  c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+const NEXT = {initiated:"source_confirmed", source_confirmed:"relaying",
+  relaying:"destination_released", destination_released:"completed"};
+async function api(path, opts) {
+  const r = await fetch(path, opts);
+  const data = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(data.error || ("HTTP " + r.status));
+  return data;
+}
+function table(el, heads, rows) {
+  document.getElementById(el).innerHTML = rows.length
+    ? "<table><tr>" + heads.map(h => "<th>" + esc(h) + "</th>").join("") +
+      "</tr>" + rows.join("") + "</table>"
+    : "<p>None.</p>";
+}
+async function load() {
+  const [a, routes, transfers, anomalies, validators, incidents] =
+    await Promise.all([api("/api/analytics"), api("/api/routes"),
+      api("/api/transfers"), api("/api/anomalies"), api("/api/validators"),
+      api("/api/incidents")]);
+  const cards = [["Chains", a.chains], ["Routes", a.routes],
+    ["Transfers", a.transfers], ["Pending", a.pending],
+    ["Stuck", a.stuck_transfers], ["Anomalies", a.anomalies],
+    ["Open incidents", a.incidents_open],
+    ["Completion rate", a.completion_rate ?? "—"]];
+  document.getElementById("stats").innerHTML = cards.map(
+    ([k, v]) => `<div class="card"><div class="big">${esc(v)}</div>${esc(k)}</div>`).join("");
+  document.getElementById("route").innerHTML = routes.filter(r => r.enabled)
+    .map(r => `<option value="${esc(r.id)}">${esc(r.id)} (${esc(r.token)})</option>`).join("");
+  table("anomalies", ["Severity", "Type", "Detail"], anomalies.map(x =>
+    `<tr><td class="${esc(x.severity)}">${esc(x.severity)}</td><td>${esc(x.type)}</td><td>${esc(x.detail)}</td></tr>`));
+  table("transfers", ["ID", "Route", "Amount", "Sender → Recipient", "Status", ""],
+    transfers.map(t => `<tr><td>${esc(t.id)}</td><td>${esc(t.route_id)}</td>
+      <td>${esc(t.amount)} ${esc(t.token)}</td>
+      <td>${esc(t.sender)} → ${esc(t.recipient)}</td>
+      <td class="${esc(t.status)}">${esc(t.status)}</td>
+      <td>${NEXT[t.status] ? `<button data-advance="${esc(t.id)}" data-next="${esc(NEXT[t.status])}">→ ${esc(NEXT[t.status])}</button>` : ""}</td></tr>`));
+  table("reserves", ["Route", "Locked", "Wrapped", "Ratio", "Health"],
+    a.reserves.map(r => `<tr><td>${esc(r.route_id)}</td><td>${esc(r.locked_amount)}</td>
+      <td>${esc(r.circulating_wrapped)}</td><td>${esc(r.reserve_ratio ?? "—")}</td>
+      <td class="${esc(r.health)}">${esc(r.health)}</td></tr>`));
+  table("validators", ["Name", "Routes", "Status", "Missed"],
+    validators.map(v => `<tr><td>${esc(v.name)}</td><td>${esc(v.route_ids.join(", "))}</td>
+      <td class="${esc(v.status)}">${esc(v.status)}</td><td>${esc(v.missed_attestations)}</td></tr>`));
+  table("incidents", ["ID", "Rule", "Observed", "Severity", "Status", ""],
+    incidents.map(i => `<tr><td>${esc(i.id)}</td><td>${esc(i.rule_id)}</td>
+      <td>${esc(i.metric)}=${esc(i.observed)} ${esc(i.operator)} ${esc(i.threshold)}</td>
+      <td class="${esc(i.severity)}">${esc(i.severity)}</td><td>${esc(i.status)}</td>
+      <td>${i.status !== "resolved" ? `<button data-resolve="${esc(i.id)}">Resolve</button>` : ""}</td></tr>`));
+  document.querySelectorAll("[data-advance]").forEach(b => b.onclick = () =>
+    act(() => api(`/api/transfers/${encodeURIComponent(b.dataset.advance)}/advance`,
+      {method: "POST", headers: {"Content-Type": "application/json"},
+       body: JSON.stringify({status: b.dataset.next})})));
+  document.querySelectorAll("[data-resolve]").forEach(b => b.onclick = () =>
+    act(() => api(`/api/incidents/${encodeURIComponent(b.dataset.resolve)}/update`,
+      {method: "POST", headers: {"Content-Type": "application/json"},
+       body: JSON.stringify({status: "resolved"})})));
+}
+async function act(fn) {
+  const msg = document.getElementById("msg");
+  try { await fn(); msg.textContent = ""; await load(); }
+  catch (e) { msg.textContent = e.message; }
+}
+document.getElementById("create").onsubmit = e => {
+  e.preventDefault();
+  act(() => api("/api/transfers", {method: "POST",
+    headers: {"Content-Type": "application/json"},
+    body: JSON.stringify({route_id: document.getElementById("route").value,
+      amount: Number(document.getElementById("amount").value),
+      sender: document.getElementById("sender").value,
+      recipient: document.getElementById("recipient").value})}));
+};
+document.getElementById("evaluate").onclick = () =>
+  act(() => api("/api/alerts/evaluate", {method: "POST",
+    headers: {"Content-Type": "application/json"}, body: "{}"}));
+load().catch(e => document.getElementById("msg").textContent = e.message);
+</script></body></html>
