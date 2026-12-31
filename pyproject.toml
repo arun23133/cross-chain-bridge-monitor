@@ -1,0 +1,20 @@
+[build-system]
+requires=["setuptools>=61"]
+build-backend="setuptools.build_meta"
+
+[project]
+name="cross-chain-bridge-monitor"
+version="1.0.0"
+description="Cross-chain bridge monitoring/risk platform: routes, transfer lifecycle, validator health, reserve monitoring, anomaly detection, alert incidents"
+readme="README.md"
+requires-python=">=3.10"
+license={text="MIT"}
+authors=[{name="Arun Patil"}]
+keywords=["cross-chain","bridge","web3","monitoring","risk","anomaly-detection"]
+dependencies=[]
+
+[project.scripts]
+bridge-monitor="bridge_monitor.cli:main"
+
+[tool.setuptools.packages.find]
+include=["bridge_monitor*"]
